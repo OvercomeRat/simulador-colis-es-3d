@@ -1,7 +1,13 @@
-import argparse
-import numpy as np
-import pygame
-from pygame.locals import DOUBLEBUF, OPENGL, QUIT, MOUSEBUTTONDOWN, MOUSEBUTTONUP, MOUSEMOTION, MOUSEWHEEL
+# ==============================================================================
+# 1. IMPORTAÇÃO DAS BIBLIOTECAS
+# ==============================================================================
+import argparse   # Lê parâmetros digitados no terminal (ex: -n 20 -g -9.8 -r 8.0)
+import numpy as np  # Biblioteca matemática para vetores, matrizes e álgebra linear
+import pygame     # Gerencia a janela, o relógio (FPS) e os eventos do mouse
+from pygame.locals import (
+    DOUBLEBUF, OPENGL, QUIT, MOUSEBUTTONDOWN, MOUSEBUTTONUP, MOUSEMOTION, MOUSEWHEEL
+)
+# Funções do OpenGL para renderização 3D, iluminação, câmeras e primitivas geométricas
 from OpenGL.GL import (
     glClear, glClearColor, glEnable, glLightfv, glMaterialfv, glColor3f,
     glPushMatrix, glPopMatrix, glTranslatef, glRotatef, glMultMatrixf, glBegin, glEnd,
@@ -11,9 +17,9 @@ from OpenGL.GL import (
     GL_COLOR_MATERIAL, GL_FRONT, GL_SHININESS, GL_LINES,
     GL_PROJECTION, GL_MODELVIEW, GL_NORMALIZE
 )
-
 from OpenGL.GLU import gluPerspective, gluNewQuadric, gluSphere, gluCylinder
 
+# Paleta de cores RGB (valores de 0.0 a 1.0) para diferenciar as esferas
 PALETA_CORES = [
     (0.95, 0.25, 0.25),  # Vermelho
     (0.25, 0.90, 0.35),  # Verde
@@ -25,42 +31,54 @@ PALETA_CORES = [
 ]
 
 
+# ==============================================================================
+# 2. LEITURA DE PARÂMETROS VIA TERMINAL
+# ==============================================================================
 def ler_parametros():
+    """Configura e lê os argumentos passados na linha de comando."""
     parser = argparse.ArgumentParser(description="Simulador 3D Real com Rotação e Atrito")
     parser.add_argument("-n", "--num", type=int, default=15, help="Número de esferas (padrão: 15)")
     parser.add_argument("-b", "--box", type=float, default=10.0, help="Tamanho metade da caixa 3D (padrão: 10.0)")
     parser.add_argument("-g", "--gravidade", type=float, default=-9.8, help="Gravidade no eixo Y (padrão: -9.8)")
     parser.add_argument("-e", "--elasticidade", type=float, default=0.92, help="Restituição 0 a 1 (padrão: 0.92)")
     parser.add_argument("-f", "--atrito", type=float, default=0.35, help="Coeficiente de atrito tangencial (padrão: 0.35)")
+    parser.add_argument("-r", "--rotacao", type=float, default=4.0, help="Velocidade angular inicial máxima em rad/s (padrão: 4.0)")
     parser.add_argument("-t", "--dt", type=float, default=0.015, help="Passo de tempo dt (padrão: 0.015)")
     return parser.parse_args()
 
 
+# ==============================================================================
+# 3. CONFIGURAÇÃO GRÁFICA E DESENHO DO AMBIENTE 3D
+# ==============================================================================
 def configurar_iluminacao():
-    glEnable(GL_DEPTH_TEST)
-    glEnable(GL_NORMALIZE)
-    glEnable(GL_LIGHTING)
-    glEnable(GL_LIGHT0)
-    glEnable(GL_COLOR_MATERIAL)
+    """Ativa o teste de profundidade e posiciona uma luz 3D na cena."""
+    glEnable(GL_DEPTH_TEST)      # Garante que objetos da frente cubram os de trás
+    glEnable(GL_NORMALIZE)       # Mantém vetores normais unitários para luz correta
+    glEnable(GL_LIGHTING)        # Liga o motor de iluminação do OpenGL
+    glEnable(GL_LIGHT0)          # Liga a fonte de luz número 0
+    glEnable(GL_COLOR_MATERIAL)  # Permite que glColor3f defina a cor sob a luz
 
+    # Define posição (x, y, z, w) e propriedades da luz (difusa, especular e ambiente)
     glLightfv(GL_LIGHT0, GL_POSITION, [15.0, 25.0, 20.0, 1.0])
     glLightfv(GL_LIGHT0, GL_DIFFUSE, [1.0, 1.0, 1.0, 1.0])
     glLightfv(GL_LIGHT0, GL_SPECULAR, [1.0, 1.0, 1.0, 1.0])
     glLightfv(GL_LIGHT0, GL_AMBIENT, [0.22, 0.22, 0.25, 1.0])
 
+    # Configura o brilho reflexivo (especular) na superfície das esferas
     glMaterialfv(GL_FRONT, GL_SPECULAR, [1.0, 1.0, 1.0, 1.0])
     glMaterialfv(GL_FRONT, GL_SHININESS, [60.0])
 
 
 def desenhar_caixa_3d(L):
+    """Desenha as 12 arestas da caixa cúbica [-L, L]^3 em wireframe."""
     vertices = [
-        (-L, -L, -L), ( L, -L, -L), ( L,  L, -L), (-L,  L, -L),
-        (-L, -L,  L), ( L, -L,  L), ( L,  L,  L), (-L,  L,  L),
+        (-L, -L, -L), ( L, -L, -L), ( L,  L, -L), (-L,  L, -L),  # Face traseira
+        (-L, -L,  L), ( L, -L,  L), ( L,  L,  L), (-L,  L,  L),  # Face frontal
     ]
     arestas = [
-        (0, 1), (1, 2), (2, 3), (3, 0),
-        (4, 5), (5, 6), (6, 7), (7, 4),
-        (0, 4), (1, 5), (2, 6), (3, 7),
+        (0, 1), (1, 2), (2, 3), (3, 0),  # Quadrado de trás
+        (4, 5), (5, 6), (6, 7), (7, 4),  # Quadrado da frente
+        (0, 4), (1, 5), (2, 6), (3, 7),  # Conexões de profundidade
     ]
     glLineWidth(1.5)
     glColor3f(0.45, 0.55, 0.75)
@@ -71,72 +89,97 @@ def desenhar_caixa_3d(L):
     glEnd()
 
 
+# ==============================================================================
+# 4. ÁLGEBRA LINEAR PARA ROTAÇÃO 3D
+# ==============================================================================
 def atualizar_matriz_rotacao(R, omega, dt):
-    """Integra a velocidade angular omega na matriz de orientação 3x3 (Fórmula de Rodrigues)."""
+    """
+    Atualiza a orientação 3D (matriz 3x3) da esfera com base na velocidade
+    angular 'omega' durante o intervalo 'dt', usando a Fórmula de Rodrigues.
+    """
     angulo = np.linalg.norm(omega) * dt
     if angulo < 1e-8:
         return R
+
+    # Eixo unitário de rotação
     eixo = omega / np.linalg.norm(omega)
     ux, uy, uz = eixo
     c = np.cos(angulo)
     s = np.sin(angulo)
     t = 1.0 - c
 
+    # Matriz de rotação incremental dR em torno do eixo arbitrário
     dR = np.array([
         [t*ux*ux + c,    t*ux*uy - s*uz, t*ux*uz + s*uy],
         [t*ux*uy + s*uz, t*uy*uy + c,    t*uy*uz - s*ux],
         [t*ux*uz - s*uy, t*uy*uz + s*ux, t*uz*uz + c]
     ], dtype=np.float32)
 
-    # Re-ortogonaliza periodicamente para evitar distorção numérica
+    # Multiplica a rotação nova pela atual e re-ortogonaliza via SVD para evitar deformação
     R_nova = dR @ R
     u, _, vt = np.linalg.svd(R_nova)
     return u @ vt
 
 
+# ==============================================================================
+# 5. LOOP PRINCIPAL: INICIALIZAÇÃO, FÍSICA E RENDERIZAÇÃO
+# ==============================================================================
 def main():
+    # Lê parâmetros do terminal
     args = ler_parametros()
     n = args.num
     L = args.box
-    g = np.array([0.0, args.gravidade, 0.0])
+    g = np.array([0.0, args.gravidade, 0.0])  # Vetor gravidade (atua apenas no eixo Y)
     e = args.elasticidade
     mu = args.atrito
+    rot_max = args.rotacao
     dt = args.dt
 
+    # Exibe os parâmetros ativos no terminal para conferência
+    print(
+        f"Iniciando -> Esferas: {n} | Caixa: {L} | Gravidade: {args.gravidade} | "
+        f"Elasticidade: {e} | Atrito: {mu} | Rotação máx: {rot_max} rad/s"
+    )
+
+    # Inicializa janela gráfica Pygame + contexto OpenGL
     pygame.init()
     largura, altura = 1000, 720
     pygame.display.set_mode((largura, altura), DOUBLEBUF | OPENGL)
     pygame.display.set_caption(f"Simulador 3D com Rotação ({n} Esferas) — Arraste: Girar | Scroll: Zoom")
 
+    # Configura a lente da câmera (campo de visão de 45 graus)
     glMatrixMode(GL_PROJECTION)
     glLoadIdentity()
     gluPerspective(45, (largura / altura), 0.1, 200.0)
     glMatrixMode(GL_MODELVIEW)
 
     configurar_iluminacao()
-    glClearColor(0.08, 0.09, 0.13, 1.0)
-    quadric = gluNewQuadric()
+    glClearColor(0.08, 0.09, 0.13, 1.0)  # Cor de fundo azul-escuro
+    quadric = gluNewQuadric()            # Objeto auxiliar do OpenGL para desenhar esferas/cilindros
 
-    # Propriedades físicas das N esferas
+    # --- ESTADO INICIAL DAS N PARTÍCULAS ---
     raios = np.random.uniform(0.7, 1.4, size=n)
-    massas = raios ** 3
-    inercias = 0.4 * massas * (raios ** 2)  # Momento de inércia de esfera maciça: I = 2/5 m r^2
+    massas = raios ** 3                              # Massa proporcional ao volume (r^3)
+    inercias = 0.4 * massas * (raios ** 2)           # Momento de inércia de esfera maciça: I = 2/5 m r^2
 
-    pos = np.random.uniform(-L + 1.5, L - 1.5, size=(n, 3))
-    vel = np.random.uniform(-8.0, 8.0, size=(n, 3))
-    omega = np.random.uniform(-4.0, 4.0, size=(n, 3))  # Velocidade angular inicial (rad/s)
-    rotacoes = [np.eye(3, dtype=np.float32) for _ in range(n)]  # Orientação 3D individual
+    pos = np.random.uniform(-L + 1.5, L - 1.5, size=(n, 3))          # Posições (x, y, z) aleatórias dentro da caixa
+    vel = np.random.uniform(-8.0, 8.0, size=(n, 3))                  # Velocidades lineares iniciais (vx, vy, vz)
+    omega = np.random.uniform(-rot_max, rot_max, size=(n, 3))        # Velocidades angulares iniciais (wx, wy, wz)
+    rotacoes = [np.eye(3, dtype=np.float32) for _ in range(n)]       # Matriz identidade = sem rotação inicial
 
     cores = [PALETA_CORES[i % len(PALETA_CORES)] for i in range(n)]
-    flash_timer = np.zeros(n, dtype=int)
+    flash_timer = np.zeros(n, dtype=int)  # Temporizador visual para piscar branco na colisão
 
+    # Variáveis de controle da câmera orbital
     rot_x, rot_y = 18.0, -25.0
     zoom = -L * 3.4
     arrastando = False
     clock = pygame.time.Clock()
 
+    # --- LOOP DE SIMULAÇÃO (60 QUADROS POR SEGUNDO) ---
     rodando = True
     while rodando:
+        # A. Leitura de eventos do usuário (fechar janela, girar câmera, zoom)
         for event in pygame.event.get():
             if event.type == QUIT:
                 rodando = False
@@ -153,39 +196,39 @@ def main():
 
         flash_timer = np.maximum(0, flash_timer - 1)
 
-        # 1. Integração linear e angular
-        vel += g * dt
-        pos += vel * dt
+        # B. Integração Numérica (Método de Euler Semi-Implícito)
+        vel += g * dt      # Atualiza velocidade pela gravidade
+        pos += vel * dt    # Atualiza posição pela velocidade
         for i in range(n):
             rotacoes[i] = atualizar_matriz_rotacao(rotacoes[i], omega[i], dt)
 
-        # 2. Colisão com as 6 paredes da caixa (com atrito e transferência de rotação)
+        # C. Detecção e Resposta de Colisão com as 6 Paredes da Caixa
         for i in range(n):
             r = raios[i]
             m = massas[i]
             I = inercias[i]
 
-            for eixo in range(3):
+            for eixo in range(3):  # Testa eixo X (0), Y (1) e Z (2)
                 normal = np.zeros(3)
                 bateu = False
 
                 if pos[i, eixo] - r < -L:
-                    pos[i, eixo] = -L + r
+                    pos[i, eixo] = -L + r   # Corrige penetração na parede negativa
                     normal[eixo] = 1.0
                     bateu = True
                 elif pos[i, eixo] + r > L:
-                    pos[i, eixo] = L - r
+                    pos[i, eixo] = L - r    # Corrige penetração na parede positiva
                     normal[eixo] = -1.0
                     bateu = True
 
                 if bateu:
-                    v_n = np.dot(vel[i], normal)
+                    v_n = np.dot(vel[i], normal)  # Componente da velocidade perpendicular à parede
                     if v_n < 0:
-                        # Impulso normal
+                        # 1) Impulso Normal (rebate)
                         jn = -(1.0 + e) * v_n * m
                         vel[i] += (jn / m) * normal
 
-                        # Velocidade do ponto de contato na superfície da esfera
+                        # 2) Impulso Tangencial (atrito gera torque e altera a rotação)
                         vetor_raio = -normal * r
                         vel_contato = vel[i] + np.cross(omega[i], vetor_raio)
                         vel_tang = vel_contato - np.dot(vel_contato, normal) * normal
@@ -193,47 +236,50 @@ def main():
 
                         if norma_tang > 1e-6:
                             tangente = vel_tang / norma_tang
-                            # Massa efetiva tangencial da esfera: 1 / (1/m + r^2/I) = (2/7)m
                             massa_efetiva_t = 1.0 / (1.0 / m + (r ** 2) / I)
-                            jt = min(mu * jn, norma_tang * massa_efetiva_t)
+                            jt = min(mu * jn, norma_tang * massa_efetiva_t)  # Lei de atrito de Coulomb
                             impulso_t = -jt * tangente
 
                             vel[i] += impulso_t / m
                             omega[i] += np.cross(vetor_raio, impulso_t) / I
 
-        # 3. Colisão entre esferas (impulso normal + impulso de atrito rotacional)
+        # D. Detecção e Resposta de Colisão entre Esferas (Par-a-Par)
         for i in range(n):
             for j in range(i + 1, n):
                 delta = pos[i] - pos[j]
                 dist = np.linalg.norm(delta)
                 soma_raios = raios[i] + raios[j]
 
+                # Se a distância entre centros for menor que a soma dos raios, houve colisão
                 if 0 < dist < soma_raios:
                     normal = delta / dist
                     sobreposicao = soma_raios - dist
 
+                    # Separação posicional proporcional ao inverso das massas
                     inv_m1, inv_m2 = 1.0 / massas[i], 1.0 / massas[j]
                     soma_inv_m = inv_m1 + inv_m2
                     pos[i] += normal * (sobreposicao * (inv_m1 / soma_inv_m))
                     pos[j] -= normal * (sobreposicao * (inv_m2 / soma_inv_m))
 
-                    # Vetores do centro até o ponto de contato
+                    # Pontos de contato na superfície de cada esfera
                     r1 = -normal * raios[i]
                     r2 = normal * raios[j]
 
-                    # Velocidade relativa nos pontos de contato (incluindo rotação)
+                    # Velocidade relativa total no ponto de contato (translação + rotação)
                     v_contato_1 = vel[i] + np.cross(omega[i], r1)
                     v_contato_2 = vel[j] + np.cross(omega[j], r2)
                     vel_rel = v_contato_1 - v_contato_2
                     vel_normal = np.dot(vel_rel, normal)
 
+                    # Só aplica impulso se as esferas estiverem se aproximando
                     if vel_normal < 0:
+                        # Impulso Normal (conservação de momento linear + restituição)
                         jn = -(1.0 + e) * vel_normal / soma_inv_m
                         impulso_n = jn * normal
                         vel[i] += impulso_n * inv_m1
                         vel[j] -= impulso_n * inv_m2
 
-                        # Impulso tangencial (atrito gera rotação nas duas bolas)
+                        # Impulso Tangencial (troca de momento angular entre as bolas)
                         vel_tang = vel_rel - vel_normal * normal
                         norma_tang = np.linalg.norm(vel_tang)
                         if norma_tang > 1e-6:
@@ -250,35 +296,38 @@ def main():
                             omega[i] += np.cross(r1, impulso_t) / inercias[i]
                             omega[j] -= np.cross(r2, impulso_t) / inercias[j]
 
-                        flash_timer[i] = 4
+                        flash_timer[i] = 4  # Aciona flash branco por 4 frames
                         flash_timer[j] = 4
 
-        # 4. Renderização OpenGL com orientação 3D e faixa equatorial
-        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
+        # E. Renderização Gráfica 3D
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)  # Limpa tela e buffer de profundidade
         glLoadIdentity()
+
+        # Posiciona a câmera orbital
         glTranslatef(0.0, 0.0, zoom)
         glRotatef(rot_x, 1, 0, 0)
         glRotatef(rot_y, 0, 1, 0)
 
         desenhar_caixa_3d(L)
 
+        # Desenha cada esfera na sua posição e orientação 3D atual
         for i in range(n):
             glPushMatrix()
             glTranslatef(pos[i, 0], pos[i, 1], pos[i, 2])
 
-            # Converte a matriz 3x3 de rotação para matriz 4x4 do OpenGL
+            # Aplica a matriz de rotação 3x3 convertida para 4x4 no OpenGL
             mat4 = np.eye(4, dtype=np.float32)
             mat4[:3, :3] = rotacoes[i]
             glMultMatrixf(mat4.T)
 
-            # Corpo da esfera
+            # Desenha o corpo da esfera
             if flash_timer[i] > 0:
                 glColor3f(1.0, 1.0, 1.0)
             else:
                 glColor3f(*cores[i])
             gluSphere(quadric, raios[i], 28, 28)
 
-            # Faixa equatorial contrastante para visualizar o giro 3D
+            # Desenha a faixa equatorial para tornar a rotação visível
             glColor3f(0.12, 0.12, 0.15) if flash_timer[i] > 0 else glColor3f(0.95, 0.95, 0.98)
             glPushMatrix()
             largura_faixa = raios[i] * 0.22
@@ -288,8 +337,8 @@ def main():
 
             glPopMatrix()
 
-        pygame.display.flip()
-        clock.tick(60)
+        pygame.display.flip()  # Atualiza a janela com o novo quadro desenhado
+        clock.tick(60)         # Trava a taxa em 60 FPS
 
     pygame.quit()
 
